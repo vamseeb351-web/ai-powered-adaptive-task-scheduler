@@ -1,0 +1,54 @@
+@import "tailwindcss";
+
+:root {
+  font-family: "Albert Sans", Arial, Helvetica, sans-serif;
+  color: #f2f2f2;
+  background: #171719;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  letter-spacing: 0.005em;
+}
+
+html {
+  min-width: 800px;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+body {
+  min-width: 800px;
+  min-height: 100vh;
+  margin: 0;
+  background: #171719;
+}
+
+html::-webkit-scrollbar,
+body::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+.search-icon {
+  position: relative;
+  width: 13px;
+  height: 13px;
+  flex: none;
+  border: 1.7px solid #fff;
+  border-radius: 50%;
+}
+
+.search-icon::after {
+  position: absolute;
+  right: -3px;
+  bottom: -4px;
+  width: 1.7px;
+  height: 6px;
+  background: #fff;
+  content: "";
+  transform: rotate(-45deg);
+}
+
+.activity-track {
+  background: linear-gradient(to bottom, #a8a8aa 0%, #79797c 43%, #29292b 100%);
+}
