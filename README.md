@@ -1,78 +1,19 @@
-# React + TypeScript + Vite
+# Saha Smart Scheduler
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+React and TypeScript frontend with an Express account API and PostgreSQL sessions.
 
-Currently, two official plugins are available:
+## Local setup
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+1. Install Node.js 24 and PostgreSQL. Create a database and a user with permission to create tables in it.
+2. Copy `.env.example` to `.env`. Set `DATABASE_URL` to your database connection string and `SESSION_SECRET` to a random secret of at least 32 characters. Set `APP_ORIGIN` to the exact Vite URL, e.g. `http://localhost:5173`.
+3. Run `npm install` and `npm run dev`. The API starts on port 3001; Vite proxies `/api` to it. The API creates the users table and the session store creates its session table.
 
-## React Compiler
+For a separate API process, run `npm run api`. Visit the Vite URL to sign up or sign in. Use the profile menu to sign out.
 
-The React Compiler is enabled on this template. See [this documentation](https://react.dev/learn/react-compiler) for more information.
+## Authentication
 
-Note: This will impact Vite dev & build performances.
-You can also try [the experimental native React Compiler support in plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react/README.md#rust-react-compiler) by using `compiler: true` in the plugin options instead of using the Babel plugin.
+Email addresses are normalized and unique. Passwords are hashed with bcrypt (cost 12); passwords over bcrypt's 72-byte limit are rejected. Sessions are stored in PostgreSQL with an HTTP-only SameSite cookie. Mutations require a session-bound CSRF token and the configured origin. Login and signup are rate limited in the API process.
 
-## Expanding the ESLint configuration
+## Deployment
 
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
-
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
-
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
-
-```
-
-You can also install [eslint-plugin-react-x](https://npmx.dev/package/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://npmx.dev/package/eslint-plugin-react-dom) for React-specific lint rules:
-
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
-
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
-
-```
+Serve the frontend and API under the same HTTPS origin, proxy `/api` to the API, set `NODE_ENV=production` and `APP_ORIGIN` to the HTTPS origin. Production cookies use Secure and the `__Host-` prefix. Set `TRUST_PROXY=1` only when exactly one trusted reverse proxy is in front of the API. Configure TLS for the PostgreSQL connection as required by your provider. For multiple API instances, use a shared rate limiter. Google OAuth is disabled.
