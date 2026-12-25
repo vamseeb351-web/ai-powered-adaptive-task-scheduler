@@ -8,13 +8,15 @@ import TasksPage from './pages/TasksPage'
 import AnalyticsPage from './pages/AnalyticsPage'
 import SettingsPage from './pages/SettingsPage'
 import LoginPage from './pages/LoginPage'
-import { authPost } from './data/auth'
+import { apiMutation } from './data/auth'
+import type { TaskItemData, TaskInput } from './data/tasks'
 
 function AppShell() {
   const [path, setPath] = useState(window.location.pathname)
   const [auth, setAuth] = useState<'loading' | 'signedIn' | 'signedOut'>('loading')
   const [addTaskOpen, setAddTaskOpen] = useState(false)
-  const { addTask } = useTasks()
+  const [editing, setEditing] = useState<TaskItemData | null>(null)
+  const { addTask, updateTask } = useTasks()
 
   useEffect(() => {
     const controller = new AbortController()
@@ -35,16 +37,17 @@ function AppShell() {
     setPath(nextPath)
   }
   const logout = async () => {
-    const response = await authPost('logout')
-    if (response.ok) { setAuth('signedOut'); window.history.replaceState({}, '', '/login'); setPath('/login') }
+    const response = await apiMutation('auth/logout')
+    if (response.ok) { window.dispatchEvent(new Event('saha:signed-out')); setAuth('signedOut'); window.history.replaceState({}, '', '/login'); setPath('/login') }
   }
-  const addTaskAction = () => setAddTaskOpen(true)
+  const addTaskAction = () => { setEditing(null); setAddTaskOpen(true) }
+  const saveTask = async (task: TaskInput) => { if (editing) await updateTask(editing.id, task); else await addTask(task) }
   const dashboard = path === '/' || path === '/index.html'
 
   if (auth === 'loading') return <div className="min-h-screen bg-[#171719]" />
   if (auth === 'signedOut') {
     if (path !== '/login') window.history.replaceState({}, '', '/login')
-    return <LoginPage onContinue={() => { setAuth('signedIn'); window.history.replaceState({}, '', '/'); setPath('/') }} />
+    return <LoginPage onContinue={() => { window.dispatchEvent(new Event('saha:signed-in')); setAuth('signedIn'); window.history.replaceState({}, '', '/'); setPath('/') }} />
   }
   if (path === '/login') {
     window.history.replaceState({}, '', '/')
@@ -52,8 +55,8 @@ function AppShell() {
   }
 
   return <div className="min-h-screen bg-[#171719]"><Sidebar path={path} navigate={navigate} /><div className="ml-14 min-h-screen"><Topbar onLogout={logout} />
-    {dashboard ? <DashboardPage onAddTask={addTaskAction} /> : path === '/tasks' ? <TasksPage onAddTask={addTaskAction} /> : path === '/analytics' ? <AnalyticsPage /> : <SettingsPage />}
-  </div>{addTaskOpen && <AddTaskModal onClose={() => setAddTaskOpen(false)} onSave={addTask} />}</div>
+    {dashboard ? <DashboardPage onAddTask={addTaskAction} /> : path === '/tasks' ? <TasksPage onAddTask={addTaskAction} onEdit={(task) => { setEditing(task); setAddTaskOpen(true) }} /> : path === '/analytics' ? <AnalyticsPage /> : <SettingsPage />}
+  </div>{addTaskOpen && <AddTaskModal task={editing ?? undefined} onClose={() => { setAddTaskOpen(false); setEditing(null) }} onSave={saveTask} />}</div>
 }
 
 export default function App() {

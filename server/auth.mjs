@@ -94,6 +94,68 @@ export function createAuthServer() {
       res.json({ ok: true })
     })
   })
+  app.use('/api/tasks', (req, res, next) => {
+    if (!req.session.userId) return res.status(401).json({ error: 'Please sign in.' })
+    next()
+  })
+  const taskColumns = 'id, title, description, priority, category, deadline, start_time, end_time, completed, created_at, completed_at'
+  const taskData = (row) => ({ id: String(row.id), title: row.title, description: row.description, priority: row.priority ?? undefined,
+    category: row.category, deadline: row.deadline ? (row.deadline instanceof Date ? `${row.deadline.getFullYear()}-${String(row.deadline.getMonth()+1).padStart(2,'0')}-${String(row.deadline.getDate()).padStart(2,'0')}` : row.deadline) : undefined, startTime: row.start_time ?? undefined, endTime: row.end_time ?? undefined,
+    completed: row.completed, createdAt: row.created_at, completedAt: row.completed_at })
+  const requestZone = (req) => {
+    const zone = req.get('x-time-zone') || 'UTC'
+    try { new Intl.DateTimeFormat('en', { timeZone: zone }).format(); return zone } catch { return 'UTC' }
+  }
+  const taskProjection = taskColumns.split(', ').map((c) => c === 'completed' ? "CASE WHEN category = 'Routines' THEN EXISTS (SELECT 1 FROM routine_completions rc WHERE rc.task_id = tasks.id AND rc.day = (now() AT TIME ZONE $2)::date) ELSE completed END AS completed" : c === 'completed_at' ? "CASE WHEN category = 'Routines' THEN (SELECT rc.completed_at FROM routine_completions rc WHERE rc.task_id = tasks.id AND rc.day = (now() AT TIME ZONE $2)::date) ELSE completed_at END AS completed_at" : c).join(', ')
+  const validateTask = (body) => {
+    const title = typeof body?.title === 'string' ? body.title.trim() : ''
+    const description = typeof body?.description === 'string' ? body.description.trim() : ''
+    const priority = body?.priority || null, category = body?.category
+    const deadline = body?.deadline || null, start = body?.startTime || null, end = body?.endTime || null
+    if (!title || title.length > 200 || description.length > 5000 || ![null, 'Easy', 'Medium', 'Hard'].includes(priority) || !['General Tasks', 'Upcoming Deadlines', 'Routines'].includes(category)) return null
+    if (category === 'Upcoming Deadlines' && (typeof deadline !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(deadline) || !Number.isFinite(Date.parse(deadline)) || new Date(deadline).toISOString().slice(0, 10) !== deadline)) return null
+    if (category === 'Routines' && (![start, end].every((v) => typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v)) || start === end)) return null
+    return [title, description, priority, category, category === 'Upcoming Deadlines' ? deadline : null, category === 'Routines' ? start : null, category === 'Routines' ? end : null]
+  }
+  app.get('/api/tasks', async (req, res) => {
+    const { rows } = await pool.query(`SELECT ${taskProjection} FROM tasks WHERE user_id = $1 ORDER BY created_at DESC, id DESC`, [req.session.userId, requestZone(req)])
+    res.json({ tasks: rows.map(taskData) })
+  })
+  app.post('/api/tasks', async (req, res) => {
+    const values = validateTask(req.body)
+    if (!values) return res.status(400).json({ error: 'Enter a valid task and schedule.' })
+    const { rows } = await pool.query(`INSERT INTO tasks (user_id, title, description, priority, category, deadline, start_time, end_time) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING ${taskColumns}`, [req.session.userId, ...values])
+    res.status(201).json({ task: taskData(rows[0]) })
+  })
+  app.patch('/api/tasks/:id', async (req, res) => {
+    if (!/^\d+$/.test(req.params.id)) return res.status(404).json({ error: 'Task not found.' })
+    let result
+    if (typeof req.body?.completed === 'boolean') {
+      const { rows: owned } = await pool.query('SELECT category FROM tasks WHERE id = $1 AND user_id = $2', [req.params.id, req.session.userId])
+      if (!owned[0]) return res.status(404).json({ error: 'Task not found.' })
+      if (owned[0].category === 'Routines') {
+        const zone = requestZone(req)
+        if (req.body.completed) await pool.query('INSERT INTO routine_completions (task_id, day) VALUES ($1, (now() AT TIME ZONE $2)::date) ON CONFLICT DO NOTHING', [req.params.id, zone])
+        else await pool.query('DELETE FROM routine_completions WHERE task_id = $1 AND day = (now() AT TIME ZONE $2)::date', [req.params.id, zone])
+        const { rows } = await pool.query(`SELECT ${taskColumns} FROM tasks WHERE id = $1 AND user_id = $2`, [req.params.id, req.session.userId])
+        if (!rows[0]) return res.status(404).json({ error: 'Task not found.' })
+        return res.json({ task: taskData({ ...rows[0], completed: req.body.completed, completed_at: req.body.completed ? new Date() : null }) })
+      }
+      result = await pool.query(`UPDATE tasks SET completed = $3, completed_at = CASE WHEN $3 THEN now() ELSE NULL END WHERE id = $1 AND user_id = $2 RETURNING ${taskColumns}`, [req.params.id, req.session.userId, req.body.completed])
+    } else {
+      const values = validateTask(req.body)
+      if (!values) return res.status(400).json({ error: 'Enter a valid task and schedule.' })
+      result = await pool.query(`UPDATE tasks SET title=$3, description=$4, priority=$5, category=$6, deadline=$7, start_time=$8, end_time=$9 WHERE id=$1 AND user_id=$2 RETURNING ${taskColumns}`, [req.params.id, req.session.userId, ...values])
+    }
+    if (!result.rows[0]) return res.status(404).json({ error: 'Task not found.' })
+    const { rows } = await pool.query(`SELECT ${taskProjection} FROM tasks WHERE user_id = $1 AND id = $3`, [req.session.userId, requestZone(req), req.params.id])
+    return res.json({ task: taskData(rows[0]) })
+  })
+  app.delete('/api/tasks/:id', async (req, res) => {
+    if (!/^\d+$/.test(req.params.id)) return res.status(404).json({ error: 'Task not found.' })
+    const result = await pool.query('DELETE FROM tasks WHERE id = $1 AND user_id = $2', [req.params.id, req.session.userId])
+    return result.rowCount ? res.json({ ok: true }) : res.status(404).json({ error: 'Task not found.' })
+  })
   app.use((error, _req, res, _next) => {
     console.error('Account API error:', error.message)
     res.status(error.type === 'entity.parse.failed' ? 400 : 500).json({ error: 'Unable to process the request.' })
@@ -104,6 +166,17 @@ export function createAuthServer() {
     await pool.query(`CREATE TABLE IF NOT EXISTS users (
       id BIGSERIAL PRIMARY KEY, name VARCHAR(100) NOT NULL, email VARCHAR(254) NOT NULL UNIQUE,
       password_hash TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now())`)
+    await pool.query(`CREATE TABLE IF NOT EXISTS tasks (
+      id BIGSERIAL PRIMARY KEY, user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      title VARCHAR(200) NOT NULL, description TEXT NOT NULL DEFAULT '',
+      priority VARCHAR(10) CHECK (priority IN ('Easy','Medium','Hard')),
+      category VARCHAR(30) NOT NULL CHECK (category IN ('General Tasks','Upcoming Deadlines','Routines')),
+      deadline DATE, start_time TIME, end_time TIME, completed BOOLEAN NOT NULL DEFAULT false,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(), completed_at TIMESTAMPTZ)`)
+    await pool.query('CREATE INDEX IF NOT EXISTS tasks_user_created_idx ON tasks(user_id, created_at DESC)')
+    await pool.query(`CREATE TABLE IF NOT EXISTS routine_completions (
+      task_id BIGINT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE, day DATE NOT NULL,
+      completed_at TIMESTAMPTZ NOT NULL DEFAULT now(), PRIMARY KEY (task_id, day))`)
   }
   return server
 }

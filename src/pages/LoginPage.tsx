@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { assetPath } from '../components/assetPath'
-import { authPost } from '../data/auth'
+import { apiMutation } from '../data/auth'
 
 export default function LoginPage({ onContinue }: { onContinue: () => void }) {
   const [signUp, setSignUp] = useState(false)
@@ -12,7 +12,7 @@ export default function LoginPage({ onContinue }: { onContinue: () => void }) {
     setError('')
     setBusy(true)
     try {
-      const response = await authPost(signUp ? 'signup' : 'login', { name: form.get('name'), email: form.get('email'), password: form.get('password') })
+      const response = await apiMutation(signUp ? 'auth/signup' : 'auth/login', { name: form.get('name'), email: form.get('email'), password: form.get('password') })
       const result = await response.json() as { error?: string }
       if (!response.ok) throw new Error(!signUp && (response.status === 400 || response.status === 401) ? 'Incorrect email or password.' : result.error ?? 'Unable to continue.')
       onContinue()

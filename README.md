@@ -14,6 +14,10 @@ For a separate API process, run `npm run api`. Visit the Vite URL to sign up or 
 
 Email addresses are normalized and unique. Passwords are hashed with bcrypt (cost 12); passwords over bcrypt's 72-byte limit are rejected. Sessions are stored in PostgreSQL with an HTTP-only SameSite cookie. Mutations require a session-bound CSRF token and the configured origin. Login and signup are rate limited in the API process.
 
+## Tasks
+
+The API creates a `tasks` table linked to users. The shared Add Task form creates general tasks, deadlines, and routines from Dashboard or Tasks. Tasks can be edited, deleted, and marked complete after confirmation. All task operations require a signed-in session and are scoped to its user. Dashboard activity and task summaries read saved tasks; new accounts start empty.
+
 ## Deployment
 
 Serve the frontend and API under the same HTTPS origin, proxy `/api` to the API, set `NODE_ENV=production` and `APP_ORIGIN` to the HTTPS origin. Production cookies use Secure and the `__Host-` prefix. Set `TRUST_PROXY=1` only when exactly one trusted reverse proxy is in front of the API. Configure TLS for the PostgreSQL connection as required by your provider. For multiple API instances, use a shared rate limiter. Google OAuth is disabled.

@@ -1,37 +1,13 @@
 import { useState, type FormEvent, type MouseEvent } from 'react'
-import type { TaskPriority } from '../data/tasks'
+import type { TaskCategory, TaskInput, TaskItemData, TaskPriority } from '../data/tasks'
+import { timeLabel } from '../data/tasks'
 
 type Schedule = 'deadline' | 'routine' | 'none' | null
-type AddTaskValues = {
-  title: string
-  description: string
-  priority?: TaskPriority
-  category: string
-  due?: string
-  time?: string
-}
 
 function defaultDeadline() {
   const date = new Date()
   date.setDate(date.getDate() + 7)
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
-}
-
-function displayTime(value: string) {
-  const [hourText, minute] = value.split(':')
-  const hour = Number(hourText)
-  return `${hour % 12 || 12}:${minute}${hour < 12 ? 'AM' : 'PM'}`
-}
-
-function dateLabel(value: string) {
-  const due = new Date(`${value}T00:00:00`)
-  const today = new Date()
-  today.setHours(0, 0, 0, 0)
-  const days = Math.round((due.getTime() - today.getTime()) / 86400000)
-  if (days === 0) return 'Due today'
-  if (days === 1) return 'Due tomorrow'
-  if (days > 1) return `Due in ${days} days`
-  return 'Overdue'
 }
 
 function XIcon() {
@@ -55,32 +31,36 @@ function ClockIcon() {
 }
 
 const timeOptions = Array.from({ length: 24 }, (_, hour) => `${String(hour).padStart(2, '0')}:00`)
+const displayTime = timeLabel
 
-export default function AddTaskModal({ onClose, onSave }: { onClose: () => void; onSave: (task: AddTaskValues) => void }) {
-  const [title, setTitle] = useState('')
-  const [description, setDescription] = useState('')
-  const [tag, setTag] = useState<TaskPriority | null>(null)
-  const [schedule, setSchedule] = useState<Schedule>(null)
-  const [deadline, setDeadline] = useState(defaultDeadline)
-  const [startTime, setStartTime] = useState('08:00')
-  const [endTime, setEndTime] = useState('22:00')
+export default function AddTaskModal({ onClose, onSave, task }: { onClose: () => void; onSave: (task: TaskInput) => Promise<void>; task?: TaskItemData }) {
+  const [title, setTitle] = useState(task?.title ?? '')
+  const [description, setDescription] = useState(task?.description ?? '')
+  const [tag, setTag] = useState<TaskPriority | null>(task?.priority ?? null)
+  const [schedule, setSchedule] = useState<Schedule>(task?.category === 'Upcoming Deadlines' ? 'deadline' : task?.category === 'Routines' ? 'routine' : null)
+  const [deadline, setDeadline] = useState(task?.deadline ?? defaultDeadline())
+  const [startTime, setStartTime] = useState(task?.startTime?.slice(0, 5) ?? '08:00')
+  const [endTime, setEndTime] = useState(task?.endTime?.slice(0, 5) ?? '22:00')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
 
   const dismissOnBackdrop = (event: MouseEvent<HTMLDivElement>) => {
     if (event.target === event.currentTarget) onClose()
   }
 
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    const category = schedule === 'deadline' ? 'Upcoming Deadlines' : schedule === 'routine' ? 'Routines' : 'General Tasks'
-    onSave({
+    const category: TaskCategory = schedule === 'deadline' ? 'Upcoming Deadlines' : schedule === 'routine' ? 'Routines' : 'General Tasks'
+    setBusy(true); setError('')
+    try { await onSave({
       title: title.trim(),
       description: description.trim(),
       priority: tag ?? undefined,
       category,
-      due: schedule === 'deadline' ? dateLabel(deadline) : undefined,
-      time: schedule === 'routine' ? `${displayTime(startTime)} - ${displayTime(endTime)}` : undefined,
-    })
-    onClose()
+      deadline: schedule === 'deadline' ? deadline : undefined,
+      startTime: schedule === 'routine' ? startTime : undefined,
+      endTime: schedule === 'routine' ? endTime : undefined,
+    }); onClose() } catch (err) { setError(err instanceof Error ? err.message : 'Unable to save task.') } finally { setBusy(false) }
   }
 
   const choiceClass = (active: boolean) => `inline-flex h-[42px] items-center justify-center gap-2 rounded-[11px] border px-3 text-base transition-colors ${active ? 'border-[#ff602d] text-[#ff602d]' : 'border-[#424244] text-[#f0f0f0] hover:border-[#737376]'}`
@@ -89,7 +69,7 @@ export default function AddTaskModal({ onClose, onSave }: { onClose: () => void;
   return <div className="fixed inset-0 z-50 flex min-h-full items-start justify-center overflow-y-auto bg-black/75 p-4 backdrop-blur-[2px] sm:items-center" onMouseDown={dismissOnBackdrop}>
     <section role="dialog" aria-modal="true" aria-labelledby="add-task-title" className="my-auto w-full max-w-[514px] rounded-2xl border border-[#303032] bg-[linear-gradient(115deg,#252527_0%,#2c2c2e_55%,#242426_100%)] px-5 pb-[44px] pt-6 shadow-[0_24px_80px_rgba(0,0,0,0.55)]">
       <header className="mb-7 flex items-center justify-between">
-        <h2 id="add-task-title" className="m-0 text-lg font-medium">Add New Task</h2>
+        <h2 id="add-task-title" className="m-0 text-lg font-medium">{task ? 'Edit Task' : 'Add New Task'}</h2>
         <button onClick={onClose} aria-label="Close add task form" className="grid h-8 w-8 place-items-center rounded-md text-[#f3f3f3] transition-colors hover:bg-white/10"><XIcon /></button>
       </header>
 
@@ -135,7 +115,8 @@ export default function AddTaskModal({ onClose, onSave }: { onClose: () => void;
             </div>
           </fieldset>}
         </div>
-        <button type="submit" className="mt-11 h-[46px] w-full rounded-[11px] border-0 bg-[#ff602d] text-base font-medium text-black transition-all hover:bg-[#ff8a5e] hover:shadow-[0_0_22px_rgba(255,96,45,0.42)]">Save</button>
+        {error && <p role="alert" className="mt-3 text-sm text-[#ff7777]">{error}</p>}
+        <button type="submit" disabled={busy} className="mt-11 h-[46px] w-full rounded-[11px] border-0 bg-[#ff602d] text-base font-medium text-black transition-all hover:bg-[#ff8a5e] disabled:opacity-60">{busy ? 'Saving…' : 'Save'}</button>
       </form>
     </section>
   </div>
