@@ -2,6 +2,7 @@ import { useState } from 'react'
 import ActivityPanel from '../components/ActivityPanel'
 import MoodCard from '../components/MoodCard'
 import StatCard from '../components/StatCard'
+import { useTasks } from '../components/TasksProvider'
 
 const moods = [
   { icon: 'Motivation.svg', title: 'Highly motivated', subtitle: 'Ready for a challenge' },
@@ -13,6 +14,18 @@ const moods = [
 export default function DashboardPage({ onAddTask }: { onAddTask: () => void }) {
   const [mood, setMood] = useState('')
   const [duration, setDuration] = useState('')
+  const { tasks } = useTasks()
+  const today = new Date().toDateString()
+  const completedToday = tasks.filter((task) => task.completedAt && new Date(task.completedAt).toDateString() === today).length
+  const activeDays = new Set(tasks.filter((task) => task.completedAt).map((task) => new Date(task.completedAt!).toDateString()))
+  const cursor = new Date()
+  if (!activeDays.has(cursor.toDateString())) cursor.setDate(cursor.getDate() - 1)
+  let streak = 0
+  while (activeDays.has(cursor.toDateString())) { streak++; cursor.setDate(cursor.getDate() - 1) }
+  const percent = tasks.length ? Math.round(completedToday / tasks.length * 100) : 0
+  const deadlines = tasks.filter((task) => !task.completed && task.deadline).sort((a, b) => a.deadline!.localeCompare(b.deadline!))
+  const nextDeadline = deadlines[0]?.deadline
+  const days = nextDeadline ? Math.max(0, Math.ceil((new Date(`${nextDeadline}T00:00:00`).getTime() - new Date(new Date().setHours(0, 0, 0, 0)).getTime()) / 86400000)) : 0
   return <main className="mx-auto max-w-[1600px] pb-[50px] pl-9 pr-8 pt-[97px]">
     <h1 className="mb-[34px] mt-0 text-4xl font-normal leading-[1.2]">Good evening, Vamsee</h1>
     <div className="mb-[22px] flex items-center justify-between">
@@ -20,9 +33,9 @@ export default function DashboardPage({ onAddTask }: { onAddTask: () => void }) 
       <button onClick={onAddTask} className="flex items-center gap-[10px] rounded-full border-0 bg-[#ff602d] px-[17px] py-[11px] text-sm text-[#111] transition-all hover:bg-[#ff8a5e] hover:shadow-[0_0_22px_rgba(255,96,45,0.42)]">Add Task <span className="text-xl leading-[14px]">＋</span></button>
     </div>
     <section className="grid grid-cols-3 gap-6" aria-label="Overview statistics">
-      <StatCard icon="Today's progress.svg" title="Today’s progress" value="66%" note="• 6/10" noteType="orange" />
-      <StatCard icon="Streak.svg" title="Streak" value="12 days" note="+6 ↑" noteType="green" />
-      <StatCard icon="deadline.svg" title="Next Deadline" value="3 days" note="• 2 upcoming deadlines" noteType="red" />
+      <StatCard icon="Today's progress.svg" title="Today’s progress" value={`${percent}%`} note={`• ${completedToday}/${tasks.length}`} noteType="orange" />
+      <StatCard icon="Streak.svg" title="Streak" value={`${streak} days`} note="" noteType="green" />
+      <StatCard icon="deadline.svg" title="Next Deadline" value={nextDeadline ? `${days} days` : 'None'} note={deadlines.length ? `• ${deadlines.length} upcoming` : ''} noteType="red" />
     </section>
     <h2 className="mb-[22px] mt-[34px] text-2xl font-normal">What's your situation right now?</h2>
     <section className="grid grid-cols-2 items-start gap-8">
