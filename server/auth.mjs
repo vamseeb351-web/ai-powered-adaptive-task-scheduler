@@ -107,6 +107,7 @@ export function createAuthServer() {
     try { new Intl.DateTimeFormat('en', { timeZone: zone }).format(); return zone } catch { return 'UTC' }
   }
   const taskProjection = taskColumns.split(', ').map((c) => c === 'completed' ? "CASE WHEN category = 'Routines' THEN EXISTS (SELECT 1 FROM routine_completions rc WHERE rc.task_id = tasks.id AND rc.day = (now() AT TIME ZONE $2)::date) ELSE completed END AS completed" : c === 'completed_at' ? "CASE WHEN category = 'Routines' THEN (SELECT rc.completed_at FROM routine_completions rc WHERE rc.task_id = tasks.id AND rc.day = (now() AT TIME ZONE $2)::date) ELSE completed_at END AS completed_at" : c).join(', ')
+  const analyticsTaskProjection = taskProjection.replaceAll('$2', '$3')
   const validateTask = (body) => {
     const title = typeof body?.title === 'string' ? body.title.trim() : ''
     const description = typeof body?.description === 'string' ? body.description.trim() : ''
@@ -155,6 +156,63 @@ export function createAuthServer() {
     if (!/^\d+$/.test(req.params.id)) return res.status(404).json({ error: 'Task not found.' })
     const result = await pool.query('DELETE FROM tasks WHERE id = $1 AND user_id = $2', [req.params.id, req.session.userId])
     return result.rowCount ? res.json({ ok: true }) : res.status(404).json({ error: 'Task not found.' })
+  })
+  app.get('/api/analytics', async (req, res) => {
+    if (!req.session.userId) return res.status(401).json({ error: 'Please sign in.' })
+    const rangeDays = Number(req.query.range)
+    if (![7, 15, 30].includes(rangeDays)) return res.status(400).json({ error: 'Choose a 7, 15 or 30 day range.' })
+    const zone = requestZone(req)
+    const todayResult = await pool.query('SELECT (now() AT TIME ZONE $1)::date::text AS today', [zone])
+    const today = todayResult.rows[0].today
+    const rangeStart = await pool.query('SELECT (($1::date - ($2::int - 1)))::text AS start_day', [today, rangeDays])
+    const startDay = rangeStart.rows[0].start_day
+    const [summaryResult, trendResult, recentResult, streakResult] = await Promise.all([
+      pool.query(`SELECT count(*)::int AS total,
+        count(*) FILTER (WHERE CASE WHEN category = 'Routines' THEN EXISTS (SELECT 1 FROM routine_completions rc WHERE rc.task_id = tasks.id AND rc.day = $2::date) ELSE completed END)::int AS completed,
+        count(*) FILTER (WHERE CASE WHEN category = 'Routines' THEN EXISTS (SELECT 1 FROM routine_completions rc WHERE rc.task_id = tasks.id AND rc.day = $2::date) ELSE completed_at IS NOT NULL AND (completed_at AT TIME ZONE $3)::date = $2::date END)::int AS today_completed,
+        count(*) FILTER (WHERE NOT CASE WHEN category = 'Routines' THEN EXISTS (SELECT 1 FROM routine_completions rc WHERE rc.task_id = tasks.id AND rc.day = $2::date) ELSE completed END)::int AS pending,
+        count(*) FILTER (WHERE category = 'Upcoming Deadlines' AND deadline < $2::date AND NOT completed)::int AS overdue,
+        count(*) FILTER (WHERE created_at AT TIME ZONE $3 >= $4::date AND created_at AT TIME ZONE $3 < ($2::date + 1)
+          AND (CASE WHEN category = 'Routines' THEN EXISTS (SELECT 1 FROM routine_completions rc WHERE rc.task_id = tasks.id AND rc.day BETWEEN $4::date AND $2::date) ELSE completed END))::int AS completed_created_in_range,
+        count(*) FILTER (WHERE created_at AT TIME ZONE $3 >= $4::date AND created_at AT TIME ZONE $3 < ($2::date + 1))::int AS created_in_range
+        FROM tasks WHERE user_id = $1`, [req.session.userId, today, zone, startDay]),
+      pool.query(`WITH dates AS (
+          SELECT generate_series($3::date, $2::date, interval '1 day')::date AS day
+        ), completions AS (
+          SELECT (completed_at AT TIME ZONE $4)::date AS day FROM tasks
+            WHERE user_id = $1 AND category <> 'Routines' AND completed_at IS NOT NULL
+              AND (completed_at AT TIME ZONE $4)::date BETWEEN $3::date AND $2::date
+          UNION ALL
+          SELECT rc.day FROM routine_completions rc JOIN tasks t ON t.id = rc.task_id
+            WHERE t.user_id = $1 AND rc.day BETWEEN $3::date AND $2::date
+        )
+        SELECT dates.day::text AS day, count(completions.day)::int AS count
+        FROM dates LEFT JOIN completions USING (day) GROUP BY dates.day ORDER BY dates.day`, [req.session.userId, today, startDay, zone]),
+      pool.query(`SELECT ${analyticsTaskProjection} FROM tasks WHERE user_id = $1 AND (
+          (created_at AT TIME ZONE $3)::date BETWEEN $4::date AND $2::date
+          OR (completed_at AT TIME ZONE $3)::date BETWEEN $4::date AND $2::date
+          OR (category = 'Routines' AND EXISTS (SELECT 1 FROM routine_completions rc WHERE rc.task_id = tasks.id AND rc.day BETWEEN $4::date AND $2::date))
+        ) ORDER BY COALESCE(completed_at, created_at) DESC, id DESC LIMIT 200`, [req.session.userId, today, zone, startDay]),
+      pool.query(`SELECT DISTINCT day FROM (
+          SELECT (completed_at AT TIME ZONE $2)::date AS day FROM tasks WHERE user_id = $1 AND category <> 'Routines' AND completed_at IS NOT NULL
+          UNION ALL
+          SELECT rc.day FROM routine_completions rc JOIN tasks t ON t.id = rc.task_id WHERE t.user_id = $1
+        ) AS completion_days WHERE day <= $3::date ORDER BY day DESC`, [req.session.userId, zone, today]),
+    ])
+    const summary = summaryResult.rows[0]
+    const completionRate = summary.created_in_range === 0 ? 0 : Math.round(summary.completed_created_in_range * 100 / summary.created_in_range)
+    const completedDays = new Set(streakResult.rows.map((row) => row.day.toISOString?.().slice(0, 10) ?? String(row.day).slice(0, 10)))
+    const toUtcDay = (day) => new Date(`${day}T00:00:00Z`)
+    let streak = 0
+    let cursor = toUtcDay(today)
+    if (!completedDays.has(today)) cursor = new Date(cursor.getTime() - 86400000)
+    while (completedDays.has(cursor.toISOString().slice(0, 10))) { streak++; cursor = new Date(cursor.getTime() - 86400000) }
+    return res.json({
+      range: rangeDays,
+      summary: { total: summary.total, completed: summary.completed, todayCompleted: summary.today_completed, pending: summary.pending, overdue: summary.overdue, completionRate, streak },
+      trend: trendResult.rows,
+      recent: recentResult.rows.map(taskData),
+    })
   })
   app.use((error, _req, res, _next) => {
     console.error('Account API error:', error.message)
