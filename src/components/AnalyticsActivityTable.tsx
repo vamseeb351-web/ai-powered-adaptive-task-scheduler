@@ -1,9 +1,8 @@
 import { useState } from 'react'
-import { useTasks } from './TasksProvider'
 import Pill from './Pill'
+import type { TaskItemData } from '../data/tasks'
 
-export default function AnalyticsActivityTable() {
-  const { tasks } = useTasks()
+export default function AnalyticsActivityTable({ tasks }: { tasks: TaskItemData[] }) {
   const [search, setSearch] = useState('')
   const rows = tasks.filter((task) => task.title.toLowerCase().includes(search.toLowerCase()))
   return <section className="min-h-[220px] rounded-[20px] border border-[#3a3a3c] bg-[linear-gradient(110deg,#202022_0%,#29292b_100%)] p-6">
