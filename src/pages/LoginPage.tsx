@@ -2,53 +2,29 @@ import { useState, type FormEvent } from 'react'
 import { assetPath } from '../components/assetPath'
 import { apiMutation } from '../data/auth'
 
+type Mode = 'login' | 'signup' | 'forgot' | 'reset'
 export default function LoginPage({ onContinue }: { onContinue: () => void }) {
-  const [signUp, setSignUp] = useState(false)
-  const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
-  const submit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault()
-    const form = new FormData(event.currentTarget)
-    setError('')
-    setBusy(true)
-    try {
-      const response = await apiMutation(signUp ? 'auth/signup' : 'auth/login', { name: form.get('name'), email: form.get('email'), password: form.get('password') })
-      const result = await response.json() as { error?: string }
-      if (!response.ok) throw new Error(!signUp && (response.status === 400 || response.status === 401) ? 'Incorrect email or password.' : result.error ?? 'Unable to continue.')
-      onContinue()
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to connect. Please try again.')
-    } finally {
-      setBusy(false)
-    }
-  }
-  const switchMode = () => { setSignUp((current) => !current); setError('') }
-
+  const [mode, setMode] = useState<Mode>(() => new URLSearchParams(location.search).has('reset') ? 'reset' : 'login'), [error, setError] = useState(''), [message, setMessage] = useState(''), [busy, setBusy] = useState(false), [passwordVisible, setPasswordVisible] = useState(false), [confirmVisible, setConfirmVisible] = useState(false)
   const inputClass = 'h-[52px] w-full rounded-[16px] border border-[#747476] bg-[#3b3b3d] px-[18px] text-base text-[#f5f5f5] outline-none placeholder:text-[#a1a1aa] focus:border-[#ff6b35]'
-
-  return <main className="grid min-h-screen grid-cols-2 gap-8 bg-[#171719] p-8 max-md:grid-cols-1 max-md:p-5">
-    <section className="relative min-h-[calc(100vh-64px)] overflow-hidden rounded-[20px] bg-[#222] bg-cover bg-center max-md:hidden" style={{ backgroundImage: `url("${assetPath('login abstarct.svg')}")` }}>
-      <div className="absolute left-6 top-[18px] flex items-center gap-1 text-xl font-medium"><img className="h-[30px] w-[30px]" src={assetPath('logo.svg')} alt="" />Saha</div>
-      <div className="absolute bottom-[46px] left-12 right-10">
-        <p className="mb-9 mt-0 text-2xl font-semibold">A little more clarity in your day.</p>
-        <h2 className="m-0 max-w-[470px] text-[36px] font-semibold leading-[1.4]">When time feels limited and tasks pile up, Saha helps you find what matters most and make time for it.</h2>
-      </div>
-    </section>
-
-    <section className="flex min-h-[calc(100vh-64px)] items-center justify-center px-4 max-md:min-h-[calc(100vh-40px)]">
-      <div className="w-full max-w-[490px]">
-        <img className="mb-6 h-10 w-10" src={assetPath('logo.svg')} alt="Saha" />
-        <h1 className="m-0 text-[36px] font-medium leading-[1.2]">{signUp ? 'Create your account' : 'Welcome to Saha'}</h1>
-        <p className="mb-[34px] mt-3 text-base text-[#e4e4e4]">{signUp ? 'Create your own account to get started' : 'Sign in to your Saha account'}</p>
-        <form key={signUp ? 'signup' : 'login'} onSubmit={submit} className="flex flex-col gap-5">
-          {signUp && <label className="flex flex-col gap-2 text-xl">Name<input name="name" autoComplete="name" required maxLength={100} placeholder="Enter your name" className={inputClass} /></label>}
-          <label className="flex flex-col gap-2 text-xl">Email<input name="email" type="email" autoComplete="email" required placeholder="Enter your email" className={inputClass} /></label>
-          <label className="flex flex-col gap-2 text-xl">Password<input name="password" type="password" autoComplete={signUp ? 'new-password' : 'current-password'} required minLength={signUp ? 8 : undefined} maxLength={128} aria-invalid={Boolean(error)} aria-describedby={error ? 'auth-error' : undefined} placeholder="Enter your password" className={inputClass} /></label>
-          {error && <p id="auth-error" role="alert" className="-mt-2 mb-0 text-sm text-[#ff7777]">{error}</p>}
-          <button type="submit" disabled={busy} className="mt-8 h-[60px] rounded-[16px] bg-[#ff6b35] text-2xl font-medium text-black shadow-[0_0_28px_rgba(255,107,53,0.26)] transition-colors hover:bg-[#ff8052] disabled:opacity-60">{busy ? 'Please wait…' : signUp ? 'Create account' : 'Get Started'}</button>
-        </form>
-        {signUp ? <p className="mb-0 mt-8 text-center text-base text-[#a1a1aa]">Already have an account? <button type="button" onClick={switchMode} className="text-[#009dff]">Sign in</button></p> : <p className="mb-0 mt-8 text-center text-base text-[#a1a1aa]">Don’t have an account ? <button type="button" onClick={switchMode} className="text-[#009dff]">Sign up</button></p>}
-      </div>
-    </section>
-  </main>
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault(); const form = new FormData(event.currentTarget); setError(''); setMessage(''); setBusy(true)
+    try {
+      if (mode === 'reset' && String(form.get('password') ?? '').length < 8) throw new Error('Password must be at least 8 characters.')
+      if (mode === 'reset' && form.get('password') !== form.get('confirmPassword')) throw new Error('Passwords do not match.')
+      const response = mode === 'forgot' ? await apiMutation('auth/forgot-password', { email: form.get('email') }) : mode === 'reset' ? await apiMutation('auth/reset-password', { token: new URLSearchParams(location.search).get('reset'), password: form.get('password') }) : await apiMutation(mode === 'signup' ? 'auth/signup' : 'auth/login', { name: form.get('name'), email: form.get('email'), password: form.get('password') })
+      const result = await response.json() as { error?: string; message?: string }
+      if (!response.ok) throw new Error(mode === 'login' ? 'Incorrect email or password.' : result.error ?? 'Unable to continue.')
+      if (mode === 'forgot') setMessage(result.message ?? 'If an account exists for that email, a reset link has been sent.')
+      else if (mode === 'reset') { window.history.replaceState({}, '', '/login'); setMode('login'); setMessage('Password reset. Sign in with your new password.') }
+      else onContinue()
+    } catch (e) { setError(e instanceof Error ? e.message : 'Unable to continue.') } finally { setBusy(false) }
+  }
+  const title = mode === 'forgot' ? 'Forgot password?' : mode === 'reset' ? 'Create a new password' : mode === 'signup' ? 'Create your account' : 'Welcome to Saha'
+  const description = mode === 'forgot' ? 'Enter your email and we’ll send a reset link.' : mode === 'reset' ? 'Choose a new password for your Saha account.' : mode === 'signup' ? 'Create your own account to get started' : 'Sign in to your Saha account'
+  return <main className="grid min-h-screen grid-cols-2 gap-8 bg-[#171719] p-8 max-md:grid-cols-1 max-md:p-5"><section className="relative min-h-[calc(100vh-64px)] overflow-hidden rounded-[20px] bg-[#222] bg-cover bg-center max-md:hidden" style={{ backgroundImage: `url("${assetPath('login abstarct.svg')}")` }}><div className="absolute left-6 top-[18px] flex items-center gap-1 text-xl font-medium"><img className="h-[30px] w-[30px]" src={assetPath('logo.svg')} alt="" />Saha</div><div className="absolute bottom-[46px] left-12 right-10"><p className="mb-9 mt-0 text-2xl font-semibold">A little more clarity in your day.</p><h2 className="m-0 max-w-[470px] text-[36px] font-semibold leading-[1.4]">When time feels limited and tasks pile up, Saha helps you find what matters most and make time for it.</h2></div></section><section className="flex min-h-[calc(100vh-64px)] items-center justify-center px-4 max-md:min-h-[calc(100vh-40px)]"><div className="w-full max-w-[490px]"><img className="mb-6 h-10 w-10" src={assetPath('logo.svg')} alt="Saha" /><h1 className="m-0 text-[36px] font-medium">{title}</h1><p className="mb-[34px] mt-3 text-base text-[#e4e4e4]">{description}</p><form onSubmit={submit} className="flex flex-col gap-5">{mode === 'signup' && <label className="flex flex-col gap-2 text-xl">Name<input name="name" required maxLength={100} className={inputClass} /></label>}{mode !== 'reset' && <label className="flex flex-col gap-2 text-xl">Email<input name="email" type="email" autoComplete="email" required className={inputClass} placeholder="Enter your email" /></label>}{(mode === 'login' || mode === 'signup') && <PasswordField name="password" label="Password" visible={passwordVisible} setVisible={setPasswordVisible} inputClass={inputClass} autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} minLength={mode === 'signup' ? 8 : undefined} />}{mode === 'reset' && <><PasswordField name="password" label="New password" visible={passwordVisible} setVisible={setPasswordVisible} inputClass={inputClass} autoComplete="new-password" minLength={8} maxLength={72} /><PasswordField name="confirmPassword" label="Confirm new password" visible={confirmVisible} setVisible={setConfirmVisible} inputClass={inputClass} autoComplete="new-password" minLength={8} maxLength={72} /></>}{mode === 'login' && <button type="button" onClick={() => { setMode('forgot'); setError(''); setMessage('') }} className="-mt-2 mb-[32px] self-end text-sm text-[#a1a1aa] transition-colors hover:text-[#f5f5f5] hover:underline focus-visible:text-[#f5f5f5] focus-visible:underline">Forgot password?</button>}{error && <p role="alert" className="text-sm text-[#ff7777]">{error}</p>}{message && <p role="status" className="text-sm text-[#c7c7c9]">{message}</p>}<button disabled={busy} className="mt-0 h-[60px] rounded-[16px] bg-[#ff6b35] text-2xl text-black disabled:opacity-60">{busy ? 'Please wait…' : mode === 'forgot' ? 'Send reset link' : mode === 'reset' ? 'Reset password' : mode === 'signup' ? 'Create account' : 'Get Started'}</button></form><p className="mt-8 text-center text-[#a1a1aa]">{mode === 'signup' ? <>Already have an account? <button onClick={() => setMode('login')} className="text-[#009dff]">Sign in</button></> : mode === 'login' ? <>Don’t have an account? <button onClick={() => setMode('signup')} className="text-[#009dff]">Sign up</button></> : <button onClick={() => { setMode('login'); history.replaceState({}, '', '/login') }} className="text-[#009dff]">Back to sign in</button>}</p></div></section></main>
 }
+
+function PasswordField({ name, label, visible, setVisible, inputClass, autoComplete, minLength, maxLength }: { name: string; label: string; visible: boolean; setVisible: (value: boolean) => void; inputClass: string; autoComplete: string; minLength?: number; maxLength?: number }) {
+  return <label className="flex flex-col gap-2 text-xl">{label}<span className="relative block"><input name={name} type={visible ? 'text' : 'password'} required minLength={minLength} maxLength={maxLength} autoComplete={autoComplete} className={`${inputClass} pr-14`} placeholder={label === 'Password' ? 'Enter your password' : 'At least 8 characters'} /><button type="button" aria-label={visible ? 'Hide password' : 'Show password'} title={visible ? 'Hide password' : 'Show password'} aria-pressed={visible} onClick={() => setVisible(!visible)} className="absolute right-3 top-1/2 grid h-8 w-8 -translate-y-1/2 place-items-center rounded-md text-[#c7c7cb] hover:bg-white/5 hover:text-[#ff8a5e]">{visible ? <svg viewBox="0 0 24 24" className="h-[18px] w-[18px] fill-none stroke-current stroke-[1.8]" strokeLinecap="round" strokeLinejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg> : <svg viewBox="0 0 24 24" className="h-[18px] w-[18px] fill-none stroke-current stroke-[1.8]" strokeLinecap="round" strokeLinejoin="round"><path d="m3 3 18 18M10.6 10.6a2 2 0 0 0 2.8 2.8M9.9 5.2A10.8 10.8 0 0 1 12 5c5.2 0 9 4.7 10 7-.4.9-1.4 2.3-3 3.5M6.2 6.2C3.9 7.5 2.5 9.6 2 12c1 2.3 4.8 7 10 7 1.2 0 2.3-.3 3.3-.7"/></svg>}</button></span></label>
+}
+
