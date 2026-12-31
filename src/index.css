@@ -12,7 +12,6 @@
 html {
   min-width: 800px;
   scrollbar-width: none;
-  -ms-overflow-style: none;
 }
 
 body {
@@ -27,6 +26,25 @@ body::-webkit-scrollbar {
   display: none;
   width: 0;
   height: 0;
+}
+
+.accent-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: #ff6b35 #202022;
+}
+
+.accent-scrollbar::-webkit-scrollbar {
+  width: 9px;
+}
+
+.accent-scrollbar::-webkit-scrollbar-track {
+  background: #202022;
+}
+
+.accent-scrollbar::-webkit-scrollbar-thumb {
+  border: 2px solid #202022;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #ff875e 0%, #ff602d 100%);
 }
 
 .search-icon {
